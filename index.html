@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#111827">
+<meta name="description" content="Leitor de código de barras de NF-e">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="icon" href="./icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="./icons/icon.svg">
+<title>Leitor de NF-e</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1120;--panel:#151f31;--line:#29364b;--muted:#9aa9bd;--accent:#f28c28}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:var(--bg);color:#f8fafc;font:16px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{width:min(100% - 28px,520px);margin:auto;padding:calc(24px + env(safe-area-inset-top)) 0 calc(28px + env(safe-area-inset-bottom))}
+header{margin-bottom:22px}.eyebrow{color:var(--accent);font-size:12px;font-weight:800;letter-spacing:.14em;text-transform:uppercase}
+h1{margin:5px 0 4px;font-size:30px;line-height:1.1}.sub{margin:0;color:var(--muted);font-size:14px}
+.panel{padding:18px;border:1px solid var(--line);border-radius:20px;background:var(--panel);box-shadow:0 12px 35px #0003}
+.scan-area{overflow:hidden;border-radius:14px;background:#050a12;min-height:230px;display:flex;align-items:center;justify-content:center}
+#reader{width:100%;min-height:230px}#reader video{object-fit:cover;border-radius:12px}
+#reader__dashboard_section_csr button,#reader button{border:0;border-radius:10px;padding:10px 14px;background:var(--accent);color:#111827;font-weight:800}
+#reader__dashboard_section_swaplink{color:#fff}.placeholder{padding:26px 18px;text-align:center;color:var(--muted)}
+.scan-icon{font-size:42px;display:block;margin-bottom:8px}.actions{display:grid;grid-template-columns:1fr;gap:10px;margin-top:14px}
+button{min-height:48px;border:0;border-radius:12px;padding:12px 16px;font:700 15px system-ui;cursor:pointer}
+.primary{background:var(--accent);color:#111827}.secondary{background:#263449;color:#f8fafc;border:1px solid #3a4a62}
+.status{margin:14px 0 0;color:var(--muted);font-size:13px;min-height:20px}
+.result{display:none;margin-top:16px;padding:17px;border:1px solid var(--line);border-radius:16px;background:#0d1727}
+.result.show{display:block}.result-head{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px}
+.result h2{margin:0;font-size:17px}.tag{border-radius:999px;padding:5px 9px;font-size:11px;font-weight:800}
+.tag.ok{background:#123b2a;color:#86efac}.tag.bad{background:#451b22;color:#fca5a5}
+.key{display:block;overflow-wrap:anywhere;color:#fff;font:700 17px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace}
+.hint{margin:10px 0 0;color:var(--muted);font-size:12px}.footer{margin-top:18px;text-align:center;color:#718198;font-size:11px}
+.hidden{display:none!important}
+</style>
+</head>
+<body>
+<main>
+<header><div class="eyebrow">Leitura de documentos</div><h1>Leitor de NF-e</h1><p class="sub">Aponte a câmera para o código de barras do DANFE.</p></header>
+<section class="panel">
+<div class="scan-area"><div id="reader"><div class="placeholder" id="placeholder"><span class="scan-icon">▥</span><strong>Câmera pronta para iniciar</strong><div class="hint">Enquadre o código de barras na horizontal.</div></div></div></div>
+<div class="actions"><button class="primary" id="startBtn">ABRIR CÂMERA</button><button class="secondary hidden" id="stopBtn">PARAR LEITURA</button></div>
+<p class="status" id="status" role="status" aria-live="polite">A câmera será solicitada quando você iniciar a leitura.</p>
+<section class="result" id="result" aria-live="polite">
+<div class="result-head"><h2>Chave de acesso</h2><span class="tag" id="validationTag"></span></div>
+<output class="key" id="accessKey"></output><p class="hint" id="validationText"></p>
+<div class="actions"><button class="secondary" id="copyBtn">COPIAR CHAVE</button><button class="primary" id="againBtn">NOVA LEITURA</button></div>
+</section>
+</section>
+<p class="footer">PWA • Leitura Code 128 • Protótipo versão 1</p>
+</main>
+<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<script>
+(() => {
+const $=id=>document.getElementById(id),startBtn=$("startBtn"),stopBtn=$("stopBtn"),status=$("status"),result=$("result"),keyOutput=$("accessKey"),tag=$("validationTag"),validationText=$("validationText");
+let scanner=null,running=false,handled=false;
+function validateAccessKey(key){
+if(!/^\d{44}$/.test(key))return{valid:false,reason:"A leitura não contém exatamente 44 dígitos."};
+let sum=0,weight=2;for(let i=42;i>=0;i--){sum+=Number(key[i])*weight;weight=weight===9?2:weight+1}
+const rest=sum%11,digit=(11-rest)>=10?0:11-rest;
+return digit===Number(key[43])?{valid:true,reason:"Chave com 44 dígitos e dígito verificador correto."}:{valid:false,reason:`Dígito verificador divergente. Esperado: ${digit}.`};
+}
+function extractKey(raw){const digits=String(raw||"").replace(/\D/g,"");if(digits.length===44)return digits;const match=digits.match(/\d{44}/);return match?match[0]:""}
+async function stopScanner(){if(!scanner||!running)return;try{await scanner.stop()}catch(_){}try{await scanner.clear()}catch(_){}running=false;stopBtn.classList.add("hidden");startBtn.classList.remove("hidden")}
+async function onScanSuccess(decodedText){
+if(handled)return;const key=extractKey(decodedText);if(!key){status.textContent="Código identificado, mas não contém uma chave de 44 dígitos. Tente novamente.";return}
+handled=true;await stopScanner();const check=validateAccessKey(key);keyOutput.textContent=key;tag.textContent=check.valid?"VALIDAÇÃO OK":"VERIFICAR CHAVE";tag.className="tag "+(check.valid?"ok":"bad");validationText.textContent=check.reason;result.classList.add("show");status.textContent="Leitura concluída."
+}
+async function startScanner(){
+if(typeof Html5Qrcode==="undefined"){status.textContent="Não foi possível carregar o leitor. Verifique a conexão com a internet e recarregue o aplicativo.";return}
+result.classList.remove("show");$("placeholder").classList.add("hidden");handled=false;startBtn.classList.add("hidden");stopBtn.classList.remove("hidden");status.textContent="Solicitando acesso à câmera...";
+scanner=new Html5Qrcode("reader",{formatsToSupport:[Html5QrcodeSupportedFormats.CODE_128],verbose:false});
+try{await scanner.start({facingMode:"environment"},{fps:12,qrbox:(w,h)=>({width:Math.max(220,Math.floor(w*.92)),height:Math.min(170,Math.floor(h*.72))}),aspectRatio:1.777},onScanSuccess,()=>{});running=true;status.textContent="Câmera ativa. Posicione o código de barras dentro da área de leitura."}
+catch(_){running=false;startBtn.classList.remove("hidden");stopBtn.classList.add("hidden");$("placeholder").classList.remove("hidden");status.textContent="Não foi possível abrir a câmera. Verifique a permissão do navegador e se o aplicativo está em HTTPS."}
+}
+startBtn.addEventListener("click",startScanner);
+stopBtn.addEventListener("click",async()=>{await stopScanner();$("placeholder").classList.remove("hidden");status.textContent="Leitura interrompida."});
+$("againBtn").addEventListener("click",()=>{result.classList.remove("show");$("placeholder").classList.remove("hidden");startScanner()});
+$("copyBtn").addEventListener("click",async()=>{try{await navigator.clipboard.writeText(keyOutput.textContent);status.textContent="Chave copiada."}catch(_){status.textContent="Não foi possível copiar automaticamente. Selecione a chave para copiá-la."}});
+if("serviceWorker"in navigator)window.addEventListener("load",()=>navigator.serviceWorker.register("./sw.js").catch(()=>{}));
+})();
+</script>
+</body>
+</html>
