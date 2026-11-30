@@ -1,0 +1,19 @@
+{
+  "name": "Leitor de NF-e",
+  "short_name": "Leitor NF-e",
+  "description": "Leitura de código de barras Code 128 de DANFE",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0b1120",
+  "theme_color": "#111827",
+  "orientation": "portrait",
+  "icons": [
+    {
+      "src": "./icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
